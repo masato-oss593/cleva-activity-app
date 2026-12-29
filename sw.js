@@ -2,7 +2,7 @@
  * App Shell Cache Only Service Worker.
  * NEVER caches POST requests, API responses, tokens, or personal data.
  */
-const CACHE_NAME = 'cleva-shell-v1';
+const CACHE_NAME = 'cleva-shell-v2';
 const APP_SHELL = [
   './',
   './index.html',
