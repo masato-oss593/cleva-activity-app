@@ -12,6 +12,7 @@ export function openSettingsModal(store, api, ctx) {
   const curTheme = localStorage.getItem('cleva_theme_v1') || 'system';
   const cats = data?.categories || [];
   const presets = data?.presets || [];
+  const activePresets = presets.filter((p) => p.active !== false && String(p.active).toLowerCase() !== 'false');
 
   const html = `
     <div class="row-between">
@@ -58,6 +59,55 @@ export function openSettingsModal(store, api, ctx) {
           <button class="btn btn-sm" id="set-clear-conn" type="button">接続設定を解除</button>
         </div>
         <pre id="set-diag-out" class="mono xs hidden" style="background:var(--surface-2);padding:10px;border-radius:8px;overflow:auto;margin:0;"></pre>
+      </div>
+    </div>
+
+    <div class="card" style="padding:12px;">
+      <div class="card-title" style="margin-bottom:6px;">iPhone ショートカット設定アシスタント</div>
+      <div class="xs muted" style="margin-bottom:8px;">iPhone の「ショートカット」アプリへ貼る URL と JSON 本文を生成します。<code>SHORTCUT_TOKEN</code> は端末の localStorage には保存されません。固定 <code>request_id</code> を含めない形式のため、同じショートカットを繰り返し実行できます。</div>
+      <div class="stack">
+        <div class="grid-2 mobile-1">
+          <div class="field">
+            <label>操作</label>
+            <select id="sc-action">
+              <option value="shortcut_start_preset">定型活動を開始（shortcut_start_preset）</option>
+              <option value="shortcut_pause">一時停止（shortcut_pause）</option>
+              <option value="shortcut_resume">再開（shortcut_resume）</option>
+              <option value="shortcut_stop">終了・時間のみ保存（shortcut_stop）</option>
+              <option value="shortcut_status">状態確認（shortcut_status）</option>
+            </select>
+          </div>
+          <div class="field">
+            <label>SHORTCUT_TOKEN（未入力時はプレースホルダ）</label>
+            <input id="sc-token-gen" type="password" placeholder="生成JSONに埋め込む場合のみ入力" />
+          </div>
+        </div>
+        <div id="sc-start-opts" class="grid-2 mobile-1">
+          <div class="field">
+            <label>定型活動</label>
+            <select id="sc-preset">
+              ${activePresets.map((p) => `<option value="${escHtml(p.preset_id)}">${escHtml(p.title)}（${escHtml(p.preset_id)}）</option>`).join('') || `<option value="">（定型活動なし）</option>`}
+            </select>
+          </div>
+          <div class="field">
+            <label>別活動が計測中のとき</label>
+            <select id="sc-conflict">
+              <option value="pause_current">一時停止して切替（推奨）</option>
+              <option value="stop_current">終了して切替</option>
+              <option value="ask">エラーで止める（ask）</option>
+            </select>
+          </div>
+        </div>
+        <div class="field">
+          <label>生成された JSON 本文（POST / Content-Type: text/plain;charset=utf-8）</label>
+          <pre id="sc-json-out" class="mono xs" style="background:var(--surface-2);padding:10px;border-radius:8px;overflow:auto;margin:0;white-space:pre-wrap;word-break:break-all;"></pre>
+        </div>
+        <div class="row">
+          <button class="btn btn-sm" id="sc-copy-url" type="button">GAS URLをコピー</button>
+          <button class="btn btn-sm btn-primary" id="sc-copy-json" type="button">JSON本文をコピー</button>
+          <button class="btn btn-sm" id="sc-test-btn" type="button">ショートカット認証テスト（状態確認）</button>
+        </div>
+        <pre id="sc-test-out" class="mono xs hidden" style="background:var(--surface-2);padding:10px;border-radius:8px;overflow:auto;margin:0;"></pre>
       </div>
     </div>
 
@@ -158,4 +208,87 @@ export function openSettingsModal(store, api, ctx) {
   });
   document.getElementById('set-replay-q')?.addEventListener('click', () => ctx.replayOfflineQueue());
   document.getElementById('set-export-json')?.addEventListener('click', () => ctx.exportAllJson());
+
+  // iPhone ショートカット設定アシスタント
+  const copyText = async (text, okMsg) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      ctx.toast(okMsg);
+    } catch {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      try {
+        document.execCommand('copy');
+        ctx.toast(okMsg);
+      } catch {
+        ctx.toast('コピーに失敗しました。手動で選択してコピーしてください');
+      } finally {
+        ta.remove();
+      }
+    }
+  };
+
+  const buildShortcutJson = () => {
+    const action = document.getElementById('sc-action')?.value || 'shortcut_start_preset';
+    const tokenVal = (document.getElementById('sc-token-gen')?.value || '').trim() || '<SHORTCUT_TOKEN>';
+    const body = { token: tokenVal, action };
+    if (action === 'shortcut_start_preset') {
+      const presetId = document.getElementById('sc-preset')?.value || '';
+      const conflictStrategy = document.getElementById('sc-conflict')?.value || 'pause_current';
+      body.payload = { preset_id: presetId, conflict_strategy: conflictStrategy };
+    } else {
+      body.payload = {};
+    }
+    return JSON.stringify(body);
+  };
+
+  const refreshShortcutPreview = () => {
+    const action = document.getElementById('sc-action')?.value || 'shortcut_start_preset';
+    const optsEl = document.getElementById('sc-start-opts');
+    if (optsEl) optsEl.classList.toggle('hidden', action !== 'shortcut_start_preset');
+    const outEl = document.getElementById('sc-json-out');
+    if (outEl) outEl.textContent = buildShortcutJson();
+  };
+
+  ['sc-action', 'sc-preset', 'sc-conflict', 'sc-token-gen'].forEach((id) => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.addEventListener('change', refreshShortcutPreview);
+    el.addEventListener('input', refreshShortcutPreview);
+  });
+  refreshShortcutPreview();
+
+  document.getElementById('sc-copy-url')?.addEventListener('click', () => {
+    const url = (document.getElementById('set-api-url')?.value || '').trim() || conn.apiUrl || '';
+    if (!url) { ctx.toast('GAS Web App URL が未設定です'); return; }
+    copyText(url, 'GAS URL をコピーしました');
+  });
+
+  document.getElementById('sc-copy-json')?.addEventListener('click', () => {
+    copyText(buildShortcutJson(), 'ショートカット用 JSON をコピーしました');
+  });
+
+  document.getElementById('sc-test-btn')?.addEventListener('click', async () => {
+    const out = document.getElementById('sc-test-out');
+    out.classList.remove('hidden');
+    out.textContent = 'テスト中…';
+    const url = (document.getElementById('set-api-url')?.value || '').trim() || (isMock ? 'mock://local' : '');
+    const tok = (document.getElementById('sc-token-gen')?.value || '').trim()
+      || (document.getElementById('set-sc-token')?.value || '').trim()
+      || (isMock ? 'mock-shortcut' : '');
+    if (!url || !tok) {
+      out.textContent = JSON.stringify({ ok: false, error: 'GAS URL と SHORTCUT_TOKEN を入力してください。' }, null, 2);
+      return;
+    }
+    try {
+      const res = await api.rawCall(url, tok, 'shortcut_status', {});
+      out.textContent = JSON.stringify(res, null, 2);
+    } catch (e) {
+      out.textContent = JSON.stringify({ ok: false, error: String(e) }, null, 2);
+    }
+  });
 }
